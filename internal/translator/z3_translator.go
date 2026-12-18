@@ -331,6 +331,60 @@ func (zt *Z3Translator) VisitLogicalOperation(expr *symbolic.LogicalOperation) i
 	}
 }
 
+// VisitArrayAccess translates an array read into Z3.
+func (zt *Z3Translator) VisitArrayAccess(expr *symbolic.ArrayAccess) interface{} {
+	if expr.Array == nil || expr.Index == nil {
+		return nil
+	}
+	arrayVal := expr.Array.Accept(zt)
+	array, ok := arrayVal.(z3.Array)
+	if !ok {
+		return nil
+	}
+	indexVal := expr.Index.Accept(zt)
+	index, ok := toInt(indexVal)
+	if !ok {
+		return nil
+	}
+	return array.Select(index)
+}
+
+// VisitArrayUpdate translates an array write into Z3.
+func (zt *Z3Translator) VisitArrayUpdate(expr *symbolic.ArrayUpdate) interface{} {
+	if expr.Array == nil || expr.Index == nil || expr.Value == nil {
+		return nil
+	}
+	arrayVal := expr.Array.Accept(zt)
+	array, ok := arrayVal.(z3.Array)
+	if !ok {
+		return nil
+	}
+	indexVal := expr.Index.Accept(zt)
+	index, ok := toInt(indexVal)
+	if !ok {
+		return nil
+	}
+	valueVal := expr.Value.Accept(zt)
+	if valueVal == nil {
+		return nil
+	}
+	var stored z3.Value
+	if expr.ElementType != symbolic.UnknownType {
+		v, err := zt.castToZ3Type(valueVal, expr.ElementType)
+		if err != nil {
+			return nil
+		}
+		stored = v
+	} else {
+		v, ok := valueVal.(z3.Value)
+		if !ok {
+			return nil
+		}
+		stored = v
+	}
+	return array.Store(index, stored)
+}
+
 // Вспомогательные методы
 
 // createZ3Variable создаёт Z3 переменную соответствующего типа
