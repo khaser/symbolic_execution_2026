@@ -385,6 +385,20 @@ func (zt *Z3Translator) VisitArrayUpdate(expr *symbolic.ArrayUpdate) interface{}
 	return array.Store(index, stored)
 }
 
+// VisitRef translates a reference into a Z3 integer address.
+func (zt *Z3Translator) VisitRef(expr *symbolic.Ref) interface{} {
+	if expr == nil || expr.IsNull {
+		return zt.ctx.FromInt(0, zt.ctx.IntSort())
+	}
+	name := expr.String()
+	if v, exists := zt.vars[name]; exists {
+		return v
+	}
+	v := zt.ctx.IntConst(name)
+	zt.vars[name] = v
+	return v
+}
+
 // Вспомогательные методы
 
 // createZ3Variable создаёт Z3 переменную соответствующего типа
