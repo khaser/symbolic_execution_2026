@@ -557,19 +557,47 @@ func (op LogicalOperator) String() string {
 }
 
 type Ref struct {
-	// TODO: Выбрать и написать внутреннее представление символьной ссылки
+	ID         int
+	Name       string
+	TargetType ExpressionType
+	Root       *Ref
+	Path       []int
+	Offset     int
+	Length     int
+	Capacity   int
+	IsNull     bool
 }
 
 func (ref *Ref) Type() ExpressionType {
-	panic("не реализовано")
+	return RefType
 }
 
 func (ref *Ref) String() string {
-	panic("не реализовано")
+	if ref == nil || ref.IsNull {
+		return "nil"
+	}
+	name := ref.Name
+	if name == "" {
+		name = fmt.Sprintf("ref_%d", ref.ID)
+	}
+	if len(ref.Path) > 0 {
+		var b strings.Builder
+		b.WriteString(name)
+		for _, p := range ref.Path {
+			fmt.Fprintf(&b, "[%d]", p)
+		}
+		return b.String()
+	}
+	return name
 }
 
 func (ref *Ref) Accept(visitor Visitor) interface{} {
-	panic("не реализовано")
+	if v, ok := visitor.(interface {
+		VisitRef(*Ref) interface{}
+	}); ok {
+		return v.VisitRef(ref)
+	}
+	return ref.String()
 }
 
 // TODO: Добавьте дополнительные типы выражений по необходимости:
