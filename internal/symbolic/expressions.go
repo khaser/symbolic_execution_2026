@@ -246,6 +246,176 @@ func (bo *BinaryOperation) Accept(visitor Visitor) interface{} {
 	return visitor.VisitBinaryOperation(bo)
 }
 
+type UnaryOperator int
+
+const (
+	UNARY_NEG UnaryOperator = iota
+	UNARY_NOT
+	UNARY_BIT_NOT
+)
+
+func (op UnaryOperator) String() string {
+	switch op {
+	case UNARY_NEG:
+		return "-"
+	case UNARY_NOT:
+		return "!"
+	case UNARY_BIT_NOT:
+		return "~"
+	default:
+		return "?"
+	}
+}
+
+type UnaryOperation struct {
+	Operand  SymbolicExpression
+	Operator UnaryOperator
+}
+
+func NewUnaryOperation(operand SymbolicExpression, op UnaryOperator) *UnaryOperation {
+	return &UnaryOperation{Operand: operand, Operator: op}
+}
+
+func (uo *UnaryOperation) Type() ExpressionType {
+	if uo.Operator == UNARY_NOT {
+		return BoolType
+	}
+	if uo.Operand != nil {
+		return uo.Operand.Type()
+	}
+	return UnknownType
+}
+
+func (uo *UnaryOperation) String() string {
+	operand := "<nil>"
+	if uo.Operand != nil {
+		operand = uo.Operand.String()
+	}
+	return fmt.Sprintf("%s%s", uo.Operator, operand)
+}
+
+func (uo *UnaryOperation) Accept(visitor Visitor) interface{} {
+	if v, ok := visitor.(interface {
+		VisitUnaryOperation(*UnaryOperation) interface{}
+	}); ok {
+		return v.VisitUnaryOperation(uo)
+	}
+	return nil
+}
+
+type ConvertOperation struct {
+	Operand    SymbolicExpression
+	TargetType ExpressionType
+}
+
+func NewConvertOperation(operand SymbolicExpression, targetType ExpressionType) *ConvertOperation {
+	return &ConvertOperation{Operand: operand, TargetType: targetType}
+}
+
+func (co *ConvertOperation) Type() ExpressionType {
+	return co.TargetType
+}
+
+func (co *ConvertOperation) String() string {
+	operand := "<nil>"
+	if co.Operand != nil {
+		operand = co.Operand.String()
+	}
+	return fmt.Sprintf("%s(%s)", co.TargetType, operand)
+}
+
+func (co *ConvertOperation) Accept(visitor Visitor) interface{} {
+	if v, ok := visitor.(interface {
+		VisitConvertOperation(*ConvertOperation) interface{}
+	}); ok {
+		return v.VisitConvertOperation(co)
+	}
+	return nil
+}
+
+type ArrayAccess struct {
+	Array       SymbolicExpression
+	Index       SymbolicExpression
+	ElementType ExpressionType
+}
+
+func NewArrayAccess(array, index SymbolicExpression) *ArrayAccess {
+	return &ArrayAccess{Array: array, Index: index, ElementType: UnknownType}
+}
+
+func NewTypedArrayAccess(array, index SymbolicExpression, elemType ExpressionType) *ArrayAccess {
+	return &ArrayAccess{Array: array, Index: index, ElementType: elemType}
+}
+
+func (aa *ArrayAccess) Type() ExpressionType {
+	return aa.ElementType
+}
+
+func (aa *ArrayAccess) String() string {
+	array := "<nil>"
+	if aa.Array != nil {
+		array = aa.Array.String()
+	}
+	index := "<nil>"
+	if aa.Index != nil {
+		index = aa.Index.String()
+	}
+	return fmt.Sprintf("%s[%s]", array, index)
+}
+
+func (aa *ArrayAccess) Accept(visitor Visitor) interface{} {
+	if v, ok := visitor.(interface {
+		VisitArrayAccess(*ArrayAccess) interface{}
+	}); ok {
+		return v.VisitArrayAccess(aa)
+	}
+	return nil
+}
+
+type ArrayUpdate struct {
+	Array       SymbolicExpression
+	Index       SymbolicExpression
+	Value       SymbolicExpression
+	ElementType ExpressionType
+}
+
+func NewArrayUpdate(array, index, value SymbolicExpression) *ArrayUpdate {
+	return &ArrayUpdate{Array: array, Index: index, Value: value, ElementType: UnknownType}
+}
+
+func NewTypedArrayUpdate(array, index, value SymbolicExpression, elemType ExpressionType) *ArrayUpdate {
+	return &ArrayUpdate{Array: array, Index: index, Value: value, ElementType: elemType}
+}
+
+func (au *ArrayUpdate) Type() ExpressionType {
+	return ArrayType
+}
+
+func (au *ArrayUpdate) String() string {
+	array := "<nil>"
+	if au.Array != nil {
+		array = au.Array.String()
+	}
+	index := "<nil>"
+	if au.Index != nil {
+		index = au.Index.String()
+	}
+	value := "<nil>"
+	if au.Value != nil {
+		value = au.Value.String()
+	}
+	return fmt.Sprintf("store(%s, %s, %s)", array, index, value)
+}
+
+func (au *ArrayUpdate) Accept(visitor Visitor) interface{} {
+	if v, ok := visitor.(interface {
+		VisitArrayUpdate(*ArrayUpdate) interface{}
+	}); ok {
+		return v.VisitArrayUpdate(au)
+	}
+	return nil
+}
+
 // LogicalOperation представляет логическую операцию
 type LogicalOperation struct {
 	Operands []SymbolicExpression
@@ -403,7 +573,5 @@ func (ref *Ref) Accept(visitor Visitor) interface{} {
 }
 
 // TODO: Добавьте дополнительные типы выражений по необходимости:
-// - UnaryOperation (унарные операции: -x, !x)
-// - ArrayAccess (доступ к элементам массива: arr[index])
 // - FunctionCall (вызовы функций: f(x, y))
 // - ConditionalExpression (тернарный оператор: condition ? true_expr : false_expr)
