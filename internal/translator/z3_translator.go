@@ -153,16 +153,141 @@ func (zt *Z3Translator) VisitConvertOperation(expr *symbolic.ConvertOperation) i
 
 // VisitBinaryOperation транслирует бинарную операцию в Z3
 func (zt *Z3Translator) VisitBinaryOperation(expr *symbolic.BinaryOperation) interface{} {
-	// TODO: Реализовать
-	// 1. Транслировать левый и правый операнды
-	// 2. В зависимости от оператора создать соответствующую Z3 операцию
+	if expr.Left == nil || expr.Right == nil {
+		return nil
+	}
+	left := expr.Left.Accept(zt)
+	right := expr.Right.Accept(zt)
+	if left == nil || right == nil {
+		return nil
+	}
 
-	// Подсказки по операциям в Z3:
-	// - Арифметические: left.Add(right), left.Sub(right), left.Mul(right), left.Div(right)
-	// - Сравнения: left.Eq(right), left.LT(right), left.LE(right), etc.
-	// - Приводите типы: left.(z3.Int), right.(z3.Int) для int операций
+	useFloat := expr.Type() == symbolic.FloatType ||
+		expr.Left.Type() == symbolic.FloatType || expr.Right.Type() == symbolic.FloatType
 
-	panic("не реализовано")
+	switch expr.Operator {
+	case symbolic.ADD, symbolic.SUB, symbolic.MUL, symbolic.DIV, symbolic.MOD:
+		if useFloat && expr.Operator != symbolic.MOD {
+			l, lok := toReal(left)
+			r, rok := toReal(right)
+			if !lok || !rok {
+				return nil
+			}
+			switch expr.Operator {
+			case symbolic.ADD:
+				return l.Add(r)
+			case symbolic.SUB:
+				return l.Sub(r)
+			case symbolic.MUL:
+				return l.Mul(r)
+			case symbolic.DIV:
+				return l.Div(r)
+			}
+		}
+		l, lok := toInt(left)
+		r, rok := toInt(right)
+		if !lok || !rok {
+			return nil
+		}
+		switch expr.Operator {
+		case symbolic.ADD:
+			return l.Add(r)
+		case symbolic.SUB:
+			return l.Sub(r)
+		case symbolic.MUL:
+			return l.Mul(r)
+		case symbolic.DIV:
+			return l.Div(r)
+		case symbolic.MOD:
+			return l.Rem(r)
+		}
+	case symbolic.EQ, symbolic.NE:
+		if lb, ok := left.(z3.Bool); ok {
+			if rb, ok := right.(z3.Bool); ok {
+				if expr.Operator == symbolic.EQ {
+					return lb.Eq(rb)
+				}
+				return lb.NE(rb)
+			}
+			return nil
+		}
+		if useFloat {
+			l, lok := toReal(left)
+			r, rok := toReal(right)
+			if !lok || !rok {
+				return nil
+			}
+			if expr.Operator == symbolic.EQ {
+				return l.Eq(r)
+			}
+			return l.NE(r)
+		}
+		l, lok := toInt(left)
+		r, rok := toInt(right)
+		if !lok || !rok {
+			return nil
+		}
+		if expr.Operator == symbolic.EQ {
+			return l.Eq(r)
+		}
+		return l.NE(r)
+	case symbolic.LT, symbolic.LE, symbolic.GT, symbolic.GE:
+		if useFloat {
+			l, lok := toReal(left)
+			r, rok := toReal(right)
+			if !lok || !rok {
+				return nil
+			}
+			switch expr.Operator {
+			case symbolic.LT:
+				return l.LT(r)
+			case symbolic.LE:
+				return l.LE(r)
+			case symbolic.GT:
+				return l.GT(r)
+			case symbolic.GE:
+				return l.GE(r)
+			}
+		}
+		l, lok := toInt(left)
+		r, rok := toInt(right)
+		if !lok || !rok {
+			return nil
+		}
+		switch expr.Operator {
+		case symbolic.LT:
+			return l.LT(r)
+		case symbolic.LE:
+			return l.LE(r)
+		case symbolic.GT:
+			return l.GT(r)
+		case symbolic.GE:
+			return l.GE(r)
+		}
+	case symbolic.BIT_AND, symbolic.BIT_OR, symbolic.BIT_XOR, symbolic.BIT_CLEAR, symbolic.SHL, symbolic.SHR:
+		l, lok := toInt(left)
+		r, rok := toInt(right)
+		if !lok || !rok {
+			return nil
+		}
+		lb := l.ToBV(64)
+		rb := r.ToBV(64)
+		switch expr.Operator {
+		case symbolic.BIT_AND:
+			return lb.And(rb).SToInt()
+		case symbolic.BIT_OR:
+			return lb.Or(rb).SToInt()
+		case symbolic.BIT_XOR:
+			return lb.Xor(rb).SToInt()
+		case symbolic.BIT_CLEAR:
+			return lb.And(rb.Not()).SToInt()
+		case symbolic.SHL:
+			return lb.Lsh(rb).SToInt()
+		case symbolic.SHR:
+			return lb.SRsh(rb).SToInt()
+		}
+	}
+	return nil
 }
 
 // VisitLogicalOperation транслирует логическую операцию в Z3
