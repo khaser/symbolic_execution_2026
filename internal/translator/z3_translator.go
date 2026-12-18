@@ -87,6 +87,70 @@ func (zt *Z3Translator) VisitFloatConstant(expr *symbolic.FloatConstant) interfa
 	return zt.ctx.FromBigRat(rat)
 }
 
+// VisitUnaryOperation translates a unary operation into Z3.
+func (zt *Z3Translator) VisitUnaryOperation(expr *symbolic.UnaryOperation) interface{} {
+	if expr.Operand == nil {
+		return nil
+	}
+	operand := expr.Operand.Accept(zt)
+	switch expr.Operator {
+	case symbolic.UNARY_NEG:
+		if v, ok := operand.(z3.Int); ok {
+			return v.Neg()
+		}
+		if v, ok := operand.(z3.Real); ok {
+			return v.Neg()
+		}
+	case symbolic.UNARY_NOT:
+		if v, ok := operand.(z3.Bool); ok {
+			return v.Not()
+		}
+	case symbolic.UNARY_BIT_NOT:
+		if v, ok := operand.(z3.Int); ok {
+			one := zt.ctx.FromInt(1, zt.ctx.IntSort()).(z3.Int)
+			return v.Neg().Sub(one)
+		}
+	}
+	return nil
+}
+
+// VisitConvertOperation translates a type conversion into Z3.
+func (zt *Z3Translator) VisitConvertOperation(expr *symbolic.ConvertOperation) interface{} {
+	if expr.Operand == nil {
+		return nil
+	}
+	operand := expr.Operand.Accept(zt)
+	if operand == nil {
+		return nil
+	}
+	if expr.Operand.Type() == expr.TargetType {
+		return operand
+	}
+	switch expr.TargetType {
+	case symbolic.FloatType:
+		if v, ok := operand.(z3.Int); ok {
+			return v.ToReal()
+		}
+		if v, ok := operand.(z3.Real); ok {
+			return v
+		}
+	case symbolic.IntType:
+		if v, ok := operand.(z3.Real); ok {
+			return v.ToInt()
+		}
+		if v, ok := operand.(z3.Int); ok {
+			return v
+		}
+	case symbolic.BoolType:
+		if v, ok := operand.(z3.Bool); ok {
+			return v
+		}
+	default:
+		return operand
+	}
+	return nil
+}
+
 // VisitBinaryOperation транслирует бинарную операцию в Z3
 func (zt *Z3Translator) VisitBinaryOperation(expr *symbolic.BinaryOperation) interface{} {
 	// TODO: Реализовать
