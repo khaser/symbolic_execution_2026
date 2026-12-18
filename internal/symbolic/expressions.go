@@ -1,7 +1,11 @@
 // Package symbolic содержит конкретные реализации символьных выражений
 package symbolic
 
-import "fmt"
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
 
 // SymbolicExpression - базовый интерфейс для всех символьных выражений
 type SymbolicExpression interface {
@@ -94,6 +98,79 @@ func (bc *BoolConstant) Accept(visitor Visitor) interface{} {
 	return visitor.VisitBoolConstant(bc)
 }
 
+type FloatConstant struct {
+	Value float64
+}
+
+func NewFloatConstant(value float64) *FloatConstant {
+	return &FloatConstant{Value: value}
+}
+
+func (fc *FloatConstant) Type() ExpressionType {
+	return FloatType
+}
+
+func (fc *FloatConstant) String() string {
+	return strconv.FormatFloat(fc.Value, 'g', -1, 64)
+}
+
+func (fc *FloatConstant) Accept(visitor Visitor) interface{} {
+	if v, ok := visitor.(interface {
+		VisitFloatConstant(*FloatConstant) interface{}
+	}); ok {
+		return v.VisitFloatConstant(fc)
+	}
+	return nil
+}
+
+type StringConstant struct {
+	Value string
+}
+
+func NewStringConstant(value string) *StringConstant {
+	return &StringConstant{Value: value}
+}
+
+func (sc *StringConstant) Type() ExpressionType {
+	return StringType
+}
+
+func (sc *StringConstant) String() string {
+	return strconv.Quote(sc.Value)
+}
+
+func (sc *StringConstant) Accept(visitor Visitor) interface{} {
+	if v, ok := visitor.(interface {
+		VisitStringConstant(*StringConstant) interface{}
+	}); ok {
+		return v.VisitStringConstant(sc)
+	}
+	return nil
+}
+
+type NilConstant struct{}
+
+func NewNilConstant() *NilConstant {
+	return &NilConstant{}
+}
+
+func (nc *NilConstant) Type() ExpressionType {
+	return RefType
+}
+
+func (nc *NilConstant) String() string {
+	return "nil"
+}
+
+func (nc *NilConstant) Accept(visitor Visitor) interface{} {
+	if v, ok := visitor.(interface {
+		VisitNilConstant(*NilConstant) interface{}
+	}); ok {
+		return v.VisitNilConstant(nc)
+	}
+	return nil
+}
+
 // BinaryOperation представляет бинарную операцию
 type BinaryOperation struct {
 	Left     SymbolicExpression
@@ -101,28 +178,67 @@ type BinaryOperation struct {
 	Operator BinaryOperator
 }
 
-// TODO: Реализуйте следующие методы в рамках домашнего задания
-
 // NewBinaryOperation создаёт новую бинарную операцию
 func NewBinaryOperation(left, right SymbolicExpression, op BinaryOperator) *BinaryOperation {
-	// TODO: Реализовать
-	// Создать новую бинарную операцию и проверить совместимость типов
-	panic("не реализовано")
+	return &BinaryOperation{
+		Left:     left,
+		Right:    right,
+		Operator: op,
+	}
 }
 
 // Type возвращает результирующий тип операции
 func (bo *BinaryOperation) Type() ExpressionType {
-	// TODO: Реализовать
-	// Определить результирующий тип на основе операции и типов операндов
-	// Например: int + int = int, int < int = bool
-	panic("не реализовано")
+	switch bo.Operator {
+	case EQ, NE, LT, LE, GT, GE:
+		return BoolType
+	case ADD:
+		if bo.Left != nil && bo.Right != nil {
+			switch {
+			case bo.Left.Type() == FloatType || bo.Right.Type() == FloatType:
+				if isNumeric(bo.Left.Type()) && isNumeric(bo.Right.Type()) {
+					return FloatType
+				}
+			case bo.Left.Type() == StringType && bo.Right.Type() == StringType:
+				return StringType
+			case bo.Left.Type() == IntType && bo.Right.Type() == IntType:
+				return IntType
+			}
+		}
+		return UnknownType
+	case SUB, MUL, DIV:
+		if bo.Left != nil && bo.Right != nil && isNumeric(bo.Left.Type()) && isNumeric(bo.Right.Type()) {
+			if bo.Left.Type() == FloatType || bo.Right.Type() == FloatType {
+				return FloatType
+			}
+			return IntType
+		}
+		return UnknownType
+	case MOD, BIT_AND, BIT_OR, BIT_XOR, BIT_CLEAR, SHL, SHR:
+		if bo.Left != nil && bo.Right != nil && bo.Left.Type() == IntType && bo.Right.Type() == IntType {
+			return IntType
+		}
+		return UnknownType
+	default:
+		return UnknownType
+	}
+}
+
+func isNumeric(t ExpressionType) bool {
+	return t == IntType || t == FloatType
 }
 
 // String возвращает строковое представление операции
 func (bo *BinaryOperation) String() string {
-	// TODO: Реализовать
-	// Формат: "(left operator right)"
-	panic("не реализовано")
+	left := "<nil>"
+	if bo.Left != nil {
+		left = bo.Left.String()
+	}
+	right := "<nil>"
+	if bo.Right != nil {
+		right = bo.Right.String()
+	}
+	return fmt.Sprintf("(%s %s %s)", left, bo.Operator, right)
 }
 
 // Accept реализует Visitor pattern
@@ -136,13 +252,11 @@ type LogicalOperation struct {
 	Operator LogicalOperator
 }
 
-// TODO: Реализуйте следующие методы в рамках домашнего задания
-
 // NewLogicalOperation создаёт новую логическую операцию
 func NewLogicalOperation(operands []SymbolicExpression, op LogicalOperator) *LogicalOperation {
-	// TODO: Реализовать
-	// Создать логическую операцию и проверить типы операндов
-	panic("не реализовано")
+	copied := make([]SymbolicExpression, len(operands))
+	copy(copied, operands)
+	return &LogicalOperation{Operands: copied, Operator: op}
 }
 
 // Type возвращает тип логической операции (всегда bool)
@@ -152,11 +266,24 @@ func (lo *LogicalOperation) Type() ExpressionType {
 
 // String возвращает строковое представление логической операции
 func (lo *LogicalOperation) String() string {
-	// TODO: Реализовать
-	// Для NOT: "!operand"
-	// Для AND/OR: "(operand1 && operand2 && ...)"
-	// Для IMPLIES: "(operand1 => operand2)"
-	panic("не реализовано")
+	switch lo.Operator {
+	case NOT:
+		if len(lo.Operands) == 0 {
+			return "!"
+		}
+		return "!" + lo.Operands[0].String()
+	case IMPLIES:
+		if len(lo.Operands) < 2 {
+			return "()"
+		}
+		return fmt.Sprintf("(%s => %s)", lo.Operands[0].String(), lo.Operands[1].String())
+	default:
+		parts := make([]string, len(lo.Operands))
+		for i, operand := range lo.Operands {
+			parts[i] = operand.String()
+		}
+		return fmt.Sprintf("(%s)", strings.Join(parts, fmt.Sprintf(" %s ", lo.Operator)))
+	}
 }
 
 // Accept реализует Visitor pattern
@@ -182,6 +309,13 @@ const (
 	LE // меньше или равно
 	GT // больше
 	GE // больше или равно
+
+	BIT_AND
+	BIT_OR
+	BIT_XOR
+	BIT_CLEAR
+	SHL
+	SHR
 )
 
 // String возвращает строковое представление оператора
@@ -209,6 +343,18 @@ func (op BinaryOperator) String() string {
 		return ">"
 	case GE:
 		return ">="
+	case BIT_AND:
+		return "&"
+	case BIT_OR:
+		return "|"
+	case BIT_XOR:
+		return "^"
+	case BIT_CLEAR:
+		return "&^"
+	case SHL:
+		return "<<"
+	case SHR:
+		return ">>"
 	default:
 		return "unknown"
 	}

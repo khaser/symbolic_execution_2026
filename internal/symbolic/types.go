@@ -8,7 +8,11 @@ const (
 	IntType ExpressionType = iota
 	BoolType
 	ArrayType
-	// Добавьте другие типы по необходимости
+	FloatType
+	StringType
+	RefType
+	StructType
+	UnknownType
 )
 
 // String возвращает строковое представление типа
@@ -20,6 +24,14 @@ func (et ExpressionType) String() string {
 		return "bool"
 	case ArrayType:
 		return "array"
+	case FloatType:
+		return "float"
+	case StringType:
+		return "string"
+	case RefType:
+		return "ref"
+	case StructType:
+		return "struct"
 	default:
 		return "unknown"
 	}
