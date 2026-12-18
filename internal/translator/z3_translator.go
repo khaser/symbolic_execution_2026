@@ -2,6 +2,9 @@
 package translator
 
 import (
+	"fmt"
+	"math/big"
+
 	"github.com/ebukreev/go-z3/z3"
 	"symbolic-execution-course/internal/symbolic"
 )
@@ -42,40 +45,46 @@ func (zt *Z3Translator) Close() {
 
 // TranslateExpression транслирует символьное выражение в Z3
 func (zt *Z3Translator) TranslateExpression(expr symbolic.SymbolicExpression) (interface{}, error) {
-	return expr.Accept(zt), nil
+	if expr == nil {
+		return nil, NewTranslationError("nil expression", nil)
+	}
+	result := expr.Accept(zt)
+	if result == nil {
+		return nil, NewTranslationError(fmt.Sprintf("unsupported expression: %s", expr.String()), expr)
+	}
+	return result, nil
 }
-
-// TODO: Реализуйте следующие методы в рамках домашнего задания
 
 // VisitVariable транслирует символьную переменную в Z3
 func (zt *Z3Translator) VisitVariable(expr *symbolic.SymbolicVariable) interface{} {
-	// TODO: Реализовать
-	// Проверить, есть ли переменная в кэше
-	// Если нет - создать новую Z3 переменную соответствующего типа
-	// Добавить в кэш и вернуть
+	if v, exists := zt.vars[expr.Name]; exists {
+		return v
+	}
 
-	// Подсказки:
-	// - Используйте zt.ctx.IntConst(name) для int переменных
-	// - Используйте zt.ctx.BoolConst(name) для bool переменных
-	// - Храните переменные в zt.vars для повторного использования
-
-	panic("не реализовано")
+	v := zt.createZ3Variable(expr.Name, expr.ExprType)
+	if v != nil {
+		zt.vars[expr.Name] = v
+	}
+	return v
 }
 
 // VisitIntConstant транслирует целочисленную константу в Z3
 func (zt *Z3Translator) VisitIntConstant(expr *symbolic.IntConstant) interface{} {
-	// TODO: Реализовать
-	// Создать Z3 константу с помощью zt.ctx.FromBigInt или аналогичного метода
-
-	panic("не реализовано")
+	return zt.ctx.FromInt(expr.Value, zt.ctx.IntSort())
 }
 
 // VisitBoolConstant транслирует булеву константу в Z3
 func (zt *Z3Translator) VisitBoolConstant(expr *symbolic.BoolConstant) interface{} {
-	// TODO: Реализовать
-	// Использовать zt.ctx.FromBool для создания Z3 булевой константы
+	return zt.ctx.FromBool(expr.Value)
+}
 
-	panic("не реализовано")
+// VisitFloatConstant translates a floating-point constant into Z3.
+func (zt *Z3Translator) VisitFloatConstant(expr *symbolic.FloatConstant) interface{} {
+	rat := new(big.Rat).SetFloat64(expr.Value)
+	if rat == nil {
+		return nil
+	}
+	return zt.ctx.FromBigRat(rat)
 }
 
 // VisitBinaryOperation транслирует бинарную операцию в Z3
@@ -111,14 +120,76 @@ func (zt *Z3Translator) VisitLogicalOperation(expr *symbolic.LogicalOperation) i
 
 // createZ3Variable создаёт Z3 переменную соответствующего типа
 func (zt *Z3Translator) createZ3Variable(name string, exprType symbolic.ExpressionType) z3.Value {
-	// TODO: Реализовать (вспомогательный метод)
-	// Создать Z3 переменную на основе типа
-	panic("не реализовано")
+	switch exprType {
+	case symbolic.IntType:
+		return zt.ctx.IntConst(name)
+	case symbolic.BoolType:
+		return zt.ctx.BoolConst(name)
+	case symbolic.FloatType:
+		return zt.ctx.RealConst(name)
+	case symbolic.ArrayType:
+		return zt.ctx.Const(name, zt.ctx.ArraySort(zt.ctx.IntSort(), zt.ctx.IntSort()))
+	case symbolic.RefType:
+		return zt.ctx.IntConst(name)
+	default:
+		return nil
+	}
 }
 
 // castToZ3Type приводит значение к нужному Z3 типу
 func (zt *Z3Translator) castToZ3Type(value interface{}, targetType symbolic.ExpressionType) (z3.Value, error) {
-	// TODO: Реализовать (вспомогательный метод)
-	// Безопасно привести interface{} к конкретному Z3 типу
-	panic("не реализовано")
+	if value == nil {
+		return nil, fmt.Errorf("cannot cast nil value")
+	}
+	switch targetType {
+	case symbolic.IntType:
+		switch v := value.(type) {
+		case z3.Int:
+			return v, nil
+		case z3.BV:
+			return v.SToInt(), nil
+		case z3.Real:
+			return v.ToInt(), nil
+		}
+	case symbolic.BoolType:
+		if v, ok := value.(z3.Bool); ok {
+			return v, nil
+		}
+	case symbolic.FloatType:
+		switch v := value.(type) {
+		case z3.Real:
+			return v, nil
+		case z3.Int:
+			return v.ToReal(), nil
+		}
+	case symbolic.ArrayType:
+		if v, ok := value.(z3.Array); ok {
+			return v, nil
+		}
+	}
+	return nil, NewTranslationError(fmt.Sprintf("cannot cast %T to %s", value, targetType), nil)
+}
+
+func toInt(value interface{}) (z3.Int, bool) {
+	switch v := value.(type) {
+	case z3.Int:
+		return v, true
+	case z3.BV:
+		return v.SToInt(), true
+	case z3.Real:
+		return v.ToInt(), true
+	default:
+		return z3.Int{}, false
+	}
+}
+
+func toReal(value interface{}) (z3.Real, bool) {
+	switch v := value.(type) {
+	case z3.Real:
+		return v, true
+	case z3.Int:
+		return v.ToReal(), true
+	default:
+		return z3.Real{}, false
+	}
 }
