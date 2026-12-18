@@ -48,3 +48,6 @@ coverage.html
 # Documentation artifacts
 docs/*.md
 !docs/README.md
+
+.envrc
+.direnv/
