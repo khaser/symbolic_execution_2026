@@ -292,17 +292,43 @@ func (zt *Z3Translator) VisitBinaryOperation(expr *symbolic.BinaryOperation) int
 
 // VisitLogicalOperation транслирует логическую операцию в Z3
 func (zt *Z3Translator) VisitLogicalOperation(expr *symbolic.LogicalOperation) interface{} {
-	// TODO: Реализовать
-	// 1. Транслировать все операнды
-	// 2. Применить соответствующую логическую операцию
+	operands := make([]z3.Bool, len(expr.Operands))
+	for i, operand := range expr.Operands {
+		if operand == nil {
+			return nil
+		}
+		value := operand.Accept(zt)
+		b, ok := value.(z3.Bool)
+		if !ok {
+			return nil
+		}
+		operands[i] = b
+	}
 
-	// Подсказки:
-	// - AND: zt.ctx.And(operands...)
-	// - OR: zt.ctx.Or(operands...)
-	// - NOT: operand.Not() (для единственного операнда)
-	// - IMPLIES: antecedent.Implies(consequent)
-
-	panic("не реализовано")
+	switch expr.Operator {
+	case symbolic.AND:
+		if len(operands) == 0 {
+			return zt.ctx.FromBool(true)
+		}
+		return operands[0].And(operands[1:]...)
+	case symbolic.OR:
+		if len(operands) == 0 {
+			return zt.ctx.FromBool(false)
+		}
+		return operands[0].Or(operands[1:]...)
+	case symbolic.NOT:
+		if len(operands) != 1 {
+			return nil
+		}
+		return operands[0].Not()
+	case symbolic.IMPLIES:
+		if len(operands) < 2 {
+			return nil
+		}
+		return operands[0].Implies(operands[1])
+	default:
+		return nil
+	}
 }
 
 // Вспомогательные методы
