@@ -54,18 +54,79 @@ func (interpreter *Interpreter) interpretDynamically(element ssa.Instruction) []
 
 	case *ssa.Call:
 		switch instruction.Call.Value.(*ssa.Builtin).Name() {
-			case "panic":
-				interpreter.Panicked = true
-				interpreter.Finished = true
-				return []Interpreter{*interpreter}
+		case "panic":
+			interpreter.Panicked = true
+			interpreter.Finished = true
+			return []Interpreter{*interpreter}
 
-			case "println", "print":
-				interpreter.InstructionIndex++
-				return []Interpreter{*interpreter}
+		case "println", "print":
+			interpreter.InstructionIndex++
+			return []Interpreter{*interpreter}
 		}
 		panic("non-builtin calls are unsupported")
 
+	case *ssa.Phi:
+		predecessors := instruction.Block().Preds
+		var result symbolic.SymbolicExpression
+		for index, predecessor := range predecessors {
+			if predecessor == interpreter.PrevBlock && index < len(instruction.Edges) {
+				result = interpreter.resolveExpression(instruction.Edges[index])
+				break
+			}
+		}
+		if result == nil {
+			for index, predecessor := range predecessors {
+				if predecessor.String() == interpreter.PrevBlock.String() && index < len(instruction.Edges) {
+					result = interpreter.resolveExpression(instruction.Edges[index])
+					break
+				}
+			}
+		}
+		if result == nil {
+			result = symbolic.NewSymbolicVariable(instruction.Name(), expressionTypeOf(instruction.Type()))
+		}
+		interpreter.storeValue(instruction, result)
+		interpreter.InstructionIndex++
+		return []Interpreter{*interpreter}
+
+	case *ssa.If:
+		condition := interpreter.resolveExpression(instruction.Cond)
+		if constant, ok := condition.(*symbolic.BoolConstant); ok {
+			target := interpreter.CurrentBlock.Succs[1]
+			if constant.Value {
+				target = interpreter.CurrentBlock.Succs[0]
+			}
+			interpreter.transitionTo(target)
+			return []Interpreter{*interpreter}
+		}
+
+		trueState := interpreter.clone()
+		trueState.transitionTo(interpreter.CurrentBlock.Succs[0])
+		trueState.PathCondition = conjoinConditions(trueState.PathCondition, condition)
+
+		falseState := interpreter.clone()
+		falseState.transitionTo(interpreter.CurrentBlock.Succs[1])
+		var falseCondition symbolic.SymbolicExpression = symbolic.NewLogicalOperation([]symbolic.SymbolicExpression{condition}, symbolic.NOT)
+		if logical, ok := condition.(*symbolic.LogicalOperation); ok && logical.Operator == symbolic.NOT && len(logical.Operands) == 1 {
+			falseCondition = logical.Operands[0]
+		}
+		falseState.PathCondition = conjoinConditions(falseState.PathCondition, falseCondition)
+
+		states := make([]Interpreter, 0, 2)
+		states = append(states, trueState)
+		states = append(states, falseState)
+		return states
+
+	case *ssa.Jump:
+		if len(interpreter.CurrentBlock.Succs) > 0 {
+			interpreter.transitionTo(interpreter.CurrentBlock.Succs[0])
+		} else {
+			interpreter.Finished = true
+		}
+		return []Interpreter{*interpreter}
+
 	}
+
 	panic("unimplemented ssa instr")
 }
 
@@ -78,6 +139,10 @@ func (interpreter *Interpreter) storeValue(value ssa.Value, expr symbolic.Symbol
 }
 
 func (interpreter *Interpreter) resolveExpression(value ssa.Value) symbolic.SymbolicExpression {
+	if expr, ok := interpreter.Values[value]; ok {
+		return expr
+	}
+
 	switch typed := value.(type) {
 	case *ssa.Const:
 		return resolveConst(typed)
@@ -148,6 +213,30 @@ func isFloatType(tpe types.Type) bool {
 
 func (interpreter *Interpreter) currentInstruction() ssa.Instruction {
 	return interpreter.CurrentBlock.Instrs[interpreter.InstructionIndex]
+}
+
+func (interpreter *Interpreter) clone() Interpreter {
+	cloned := *interpreter
+	cloned.Values = make(map[ssa.Value]symbolic.SymbolicExpression, len(interpreter.Values))
+	for key, value := range interpreter.Values {
+		cloned.Values[key] = value
+	}
+	cloned.CallStack = make([]CallStackFrame, len(interpreter.CallStack))
+	for index, frame := range interpreter.CallStack {
+		copied := frame
+		copied.LocalMemory = make(map[string]symbolic.SymbolicExpression, len(frame.LocalMemory))
+		for key, value := range frame.LocalMemory {
+			copied.LocalMemory[key] = value
+		}
+		cloned.CallStack[index] = copied
+	}
+	return cloned
+}
+
+func (interpreter *Interpreter) transitionTo(target *ssa.BasicBlock) {
+	interpreter.PrevBlock = interpreter.CurrentBlock
+	interpreter.CurrentBlock = target
+	interpreter.InstructionIndex = 0
 }
 
 func expressionTypeOf(tpe types.Type) symbolic.ExpressionType {
@@ -299,4 +388,26 @@ func binaryOperatorOf(op token.Token) symbolic.BinaryOperator {
 	default:
 		return symbolic.ADD
 	}
+}
+
+func conjoinConditions(existing, condition symbolic.SymbolicExpression) symbolic.SymbolicExpression {
+	if existing == nil {
+		return condition
+	}
+	if constant, ok := existing.(*symbolic.BoolConstant); ok {
+		if !constant.Value {
+			return existing
+		}
+		return condition
+	}
+	if constant, ok := condition.(*symbolic.BoolConstant); ok {
+		if !constant.Value {
+			return condition
+		}
+		return existing
+	}
+	if existing.String() == condition.String() {
+		return existing
+	}
+	return symbolic.NewLogicalOperation([]symbolic.SymbolicExpression{existing, condition}, symbolic.AND)
 }
