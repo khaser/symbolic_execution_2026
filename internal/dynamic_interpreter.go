@@ -16,6 +16,7 @@ type Interpreter struct {
 	Heap          memory.Memory
 	Values        map[ssa.Value]symbolic.SymbolicExpression
 	Finished      bool
+	Panicked      bool
 	Steps         int
 	CurrentBlock     *ssa.BasicBlock
 	PrevBlock        *ssa.BasicBlock
@@ -37,8 +38,35 @@ func (interpreter *Interpreter) interpretDynamically(element ssa.Instruction) []
 		interpreter.storeValue(instruction, result)
 		interpreter.InstructionIndex++
 		return []Interpreter{*interpreter}
+
+	case *ssa.Return:
+		values := make([]symbolic.SymbolicExpression, len(instruction.Results))
+		for index, result := range instruction.Results {
+			values[index] = interpreter.resolveExpression(result)
+		}
+		frame := &interpreter.CallStack[len(interpreter.CallStack)-1]
+		if len(values) != 1 {
+			panic("returning tuple is not supported")
+		}
+		frame.ReturnValue = values[0]
+		interpreter.Finished = true
+		return []Interpreter{*interpreter}
+
+	case *ssa.Call:
+		switch instruction.Call.Value.(*ssa.Builtin).Name() {
+			case "panic":
+				interpreter.Panicked = true
+				interpreter.Finished = true
+				return []Interpreter{*interpreter}
+
+			case "println", "print":
+				interpreter.InstructionIndex++
+				return []Interpreter{*interpreter}
+		}
+		panic("non-builtin calls are unsupported")
+
 	}
-	panic("implement me")
+	panic("unimplemented ssa instr")
 }
 
 func (interpreter *Interpreter) storeValue(value ssa.Value, expr symbolic.SymbolicExpression) {
