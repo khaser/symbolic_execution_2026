@@ -3,6 +3,7 @@ package internal
 import (
 	"golang.org/x/tools/go/ssa"
 	"go/types"
+	"go/token"
 	"go/constant"
 	"symbolic-execution-course/internal/memory"
 	"symbolic-execution-course/internal/symbolic"
@@ -16,6 +17,9 @@ type Interpreter struct {
 	Values        map[ssa.Value]symbolic.SymbolicExpression
 	Finished      bool
 	Steps         int
+	CurrentBlock     *ssa.BasicBlock
+	PrevBlock        *ssa.BasicBlock
+	InstructionIndex int
 }
 
 type CallStackFrame struct {
@@ -25,10 +29,24 @@ type CallStackFrame struct {
 }
 
 func (interpreter *Interpreter) interpretDynamically(element ssa.Instruction) []Interpreter {
-	switch element.(type) {
-	// TODO implement me
+	switch instruction := element.(type) {
+	case *ssa.BinOp:
+		left := interpreter.resolveExpression(instruction.X)
+		right := interpreter.resolveExpression(instruction.Y)
+		result := buildBinaryExpression(left, right, binaryOperatorOf(instruction.Op))
+		interpreter.storeValue(instruction, result)
+		interpreter.InstructionIndex++
+		return []Interpreter{*interpreter}
 	}
 	panic("implement me")
+}
+
+func (interpreter *Interpreter) storeValue(value ssa.Value, expr symbolic.SymbolicExpression) {
+	interpreter.Values[value] = expr
+	if value.Name() != "" {
+		frame := &interpreter.CallStack[len(interpreter.CallStack)-1]
+		frame.LocalMemory[value.Name()] = expr
+	}
 }
 
 func (interpreter *Interpreter) resolveExpression(value ssa.Value) symbolic.SymbolicExpression {
@@ -101,7 +119,7 @@ func isFloatType(tpe types.Type) bool {
 }
 
 func (interpreter *Interpreter) currentInstruction() ssa.Instruction {
-	return nil;
+	return interpreter.CurrentBlock.Instrs[interpreter.InstructionIndex]
 }
 
 func expressionTypeOf(tpe types.Type) symbolic.ExpressionType {
@@ -133,4 +151,124 @@ func expressionTypeOf(tpe types.Type) symbolic.ExpressionType {
 		}
 	}
 	return symbolic.UnknownType
+}
+
+func buildBinaryExpression(left, right symbolic.SymbolicExpression, op symbolic.BinaryOperator) symbolic.SymbolicExpression {
+	if folded, ok := foldBinary(left, right, op); ok {
+		return folded
+	}
+	return symbolic.NewBinaryOperation(left, right, op)
+}
+
+func foldBinary(left, right symbolic.SymbolicExpression, op symbolic.BinaryOperator) (symbolic.SymbolicExpression, bool) {
+	leftInt, leftIsInt := left.(*symbolic.IntConstant)
+	rightInt, rightIsInt := right.(*symbolic.IntConstant)
+	if leftIsInt && rightIsInt {
+		a, b := leftInt.Value, rightInt.Value
+		switch op {
+		case symbolic.ADD:
+			return symbolic.NewIntConstant(a + b), true
+		case symbolic.SUB:
+			return symbolic.NewIntConstant(a - b), true
+		case symbolic.MUL:
+			return symbolic.NewIntConstant(a * b), true
+		case symbolic.DIV:
+			if b == 0 {
+				return nil, false
+			}
+			return symbolic.NewIntConstant(a / b), true
+		case symbolic.MOD:
+			if b == 0 {
+				return nil, false
+			}
+			return symbolic.NewIntConstant(a % b), true
+		case symbolic.EQ:
+			return symbolic.NewBoolConstant(a == b), true
+		case symbolic.NE:
+			return symbolic.NewBoolConstant(a != b), true
+		case symbolic.LT:
+			return symbolic.NewBoolConstant(a < b), true
+		case symbolic.LE:
+			return symbolic.NewBoolConstant(a <= b), true
+		case symbolic.GT:
+			return symbolic.NewBoolConstant(a > b), true
+		case symbolic.GE:
+			return symbolic.NewBoolConstant(a >= b), true
+		case symbolic.BIT_AND:
+			return symbolic.NewIntConstant(a & b), true
+		case symbolic.BIT_OR:
+			return symbolic.NewIntConstant(a | b), true
+		case symbolic.BIT_XOR:
+			return symbolic.NewIntConstant(a ^ b), true
+		case symbolic.BIT_CLEAR:
+			return symbolic.NewIntConstant(a &^ b), true
+		case symbolic.SHL:
+			if b < 0 || b >= 64 {
+				return symbolic.NewIntConstant(0), true
+			}
+			return symbolic.NewIntConstant(a << uint(b)), true
+		case symbolic.SHR:
+			if b < 0 || b >= 64 {
+				if a < 0 {
+					return symbolic.NewIntConstant(-1), true
+				}
+				return symbolic.NewIntConstant(0), true
+			}
+			return symbolic.NewIntConstant(a >> uint(b)), true
+		}
+	}
+
+	leftBool, leftIsBool := left.(*symbolic.BoolConstant)
+	rightBool, rightIsBool := right.(*symbolic.BoolConstant)
+	if leftIsBool && rightIsBool {
+		switch op {
+		case symbolic.EQ:
+			return symbolic.NewBoolConstant(leftBool.Value == rightBool.Value), true
+		case symbolic.NE:
+			return symbolic.NewBoolConstant(leftBool.Value != rightBool.Value), true
+		}
+	}
+
+	return nil, false
+}
+
+func binaryOperatorOf(op token.Token) symbolic.BinaryOperator {
+	switch op {
+	case token.ADD:
+		return symbolic.ADD
+	case token.SUB:
+		return symbolic.SUB
+	case token.MUL:
+		return symbolic.MUL
+	case token.QUO:
+		return symbolic.DIV
+	case token.REM:
+		return symbolic.MOD
+	case token.EQL:
+		return symbolic.EQ
+	case token.NEQ:
+		return symbolic.NE
+	case token.LSS:
+		return symbolic.LT
+	case token.LEQ:
+		return symbolic.LE
+	case token.GTR:
+		return symbolic.GT
+	case token.GEQ:
+		return symbolic.GE
+	case token.AND:
+		return symbolic.BIT_AND
+	case token.OR:
+		return symbolic.BIT_OR
+	case token.XOR:
+		return symbolic.BIT_XOR
+	case token.AND_NOT:
+		return symbolic.BIT_CLEAR
+	case token.SHL:
+		return symbolic.SHL
+	case token.SHR:
+		return symbolic.SHR
+	default:
+		return symbolic.ADD
+	}
 }

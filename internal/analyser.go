@@ -98,6 +98,7 @@ func createInitialStates(function *ssa.Function, analyser *Analyser) []Interpret
 	initial := Interpreter{
 		Analyser:     analyser,
 		Values:       values,
+		CurrentBlock: function.Blocks[0],
 		CallStack: []CallStackFrame{{
 			Function:    function,
 			LocalMemory: localMemory,
