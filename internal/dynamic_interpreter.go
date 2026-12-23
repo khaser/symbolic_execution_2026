@@ -39,6 +39,50 @@ func (interpreter *Interpreter) interpretDynamically(element ssa.Instruction) []
 		interpreter.InstructionIndex++
 		return []Interpreter{*interpreter}
 
+	case *ssa.UnOp:
+		if instruction.Op == token.MUL {
+			panic("symbolic memory is not supported in homework 3: pointer load")
+		}
+		operand := interpreter.resolveExpression(instruction.X)
+		var result symbolic.SymbolicExpression
+		switch instruction.Op {
+		case token.NOT:
+			if value, ok := operand.(*symbolic.BoolConstant); ok {
+				result = symbolic.NewBoolConstant(!value.Value)
+			} else {
+				result = symbolic.NewUnaryOperation(operand, symbolic.UNARY_NOT)
+			}
+		case token.XOR:
+			if value, ok := operand.(*symbolic.IntConstant); ok {
+				result = symbolic.NewIntConstant(^value.Value)
+			} else {
+				result = symbolic.NewUnaryOperation(operand, symbolic.UNARY_BIT_NOT)
+			}
+		default:
+			if value, ok := operand.(*symbolic.IntConstant); ok {
+				result = symbolic.NewIntConstant(-value.Value)
+			} else {
+				result = symbolic.NewUnaryOperation(operand, symbolic.UNARY_NEG)
+			}
+		}
+		interpreter.storeValue(instruction, result)
+		interpreter.InstructionIndex++
+		return []Interpreter{*interpreter}
+
+	case *ssa.Convert:
+		operand := interpreter.resolveExpression(instruction.X)
+		result := buildConvertExpression(operand, expressionTypeOf(instruction.Type()))
+		interpreter.storeValue(instruction, result)
+		interpreter.InstructionIndex++
+		return []Interpreter{*interpreter}
+
+	case *ssa.ChangeType:
+		operand := interpreter.resolveExpression(instruction.X)
+		result := buildConvertExpression(operand, expressionTypeOf(instruction.Type()))
+		interpreter.storeValue(instruction, result)
+		interpreter.InstructionIndex++
+		return []Interpreter{*interpreter}
+
 	case *ssa.Return:
 		values := make([]symbolic.SymbolicExpression, len(instruction.Results))
 		for index, result := range instruction.Results {
@@ -268,6 +312,13 @@ func expressionTypeOf(tpe types.Type) symbolic.ExpressionType {
 		}
 	}
 	return symbolic.UnknownType
+}
+
+func buildConvertExpression(operand symbolic.SymbolicExpression, target symbolic.ExpressionType) symbolic.SymbolicExpression {
+	if operand.Type() == target {
+		return operand
+	}
+	return symbolic.NewConvertOperation(operand, target)
 }
 
 func buildBinaryExpression(left, right symbolic.SymbolicExpression, op symbolic.BinaryOperator) symbolic.SymbolicExpression {

@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"strings"
 	"testing"
 
 	"symbolic-execution-course/internal/symbolic"
@@ -27,7 +28,7 @@ func testFunction(x int) int {
 	seenNonPositive := false
 	for _, state := range results {
 		if !state.Finished || state.Panicked {
-			t.Fatalf("unexpected state: %+v", state)
+			t.Fatalf("unexpected state: %s", state.String())
 		}
 		condition := state.PathCondition.String()
 		switch condition {
@@ -69,5 +70,93 @@ func sumLoop() int {
 	result := results[0].CallStack[0].ReturnValue
 	if constant, ok := result.(*symbolic.IntConstant); !ok || constant.Value != 10 {
 		t.Fatalf("expected 10, got %v (%T)", result, result)
+	}
+}
+
+func TestAnalyseUnaryAndBitwise(t *testing.T) {
+	source := `
+package main
+
+func testUnary(x int) int {
+	y := -x
+	z := ^y
+	if z > 0 {
+		return z
+	}
+	return y
+}
+`
+	results := Analyse(source, "testUnary")
+	if len(results) != 2 {
+		t.Fatalf("expected 2 results, got %d", len(results))
+	}
+	foundBitwise := false
+	foundNeg := false
+	for _, state := range results {
+		if !state.Finished {
+			t.Fatalf("expected finished state: %s", state.String())
+		}
+		result := state.CallStack[0].ReturnValue.String()
+		if strings.Contains(result, "~") {
+			foundBitwise = true
+		}
+		if result == "-x" {
+			foundNeg = true
+		}
+		if state.PathCondition == nil {
+			t.Fatalf("expected path condition for %s", state.String())
+		}
+	}
+	if !foundBitwise || !foundNeg {
+		t.Fatalf("unexpected results: %v", results)
+	}
+}
+
+func TestAnalysePanicPath(t *testing.T) {
+	source := `
+package main
+
+func guard(n int) int {
+	if n > 10 {
+		panic("too large")
+	}
+	return n
+}
+`
+	results := Analyse(source, "guard")
+	if len(results) != 2 {
+		t.Fatalf("expected 2 results, got %d", len(results))
+	}
+	panicCount := 0
+	for _, state := range results {
+		if state.Panicked {
+			panicCount++
+			if state.PathCondition.String() != "(n > 10)" {
+				t.Fatalf("unexpected panic path: %s", state.PathCondition)
+			}
+		} else if state.PathCondition.String() != "!(n > 10)" {
+			t.Fatalf("unexpected normal path: %s", state.PathCondition)
+		}
+	}
+	if panicCount != 1 {
+		t.Fatalf("expected one panic result, got %d", panicCount)
+	}
+}
+
+func TestAnalyseFloatConversion(t *testing.T) {
+	source := `
+package main
+
+func convert(a int) float64 {
+	return float64(a) + 1.5
+}
+`
+	results := Analyse(source, "convert")
+	if len(results) != 1 {
+		t.Fatalf("expected 1 result, got %d", len(results))
+	}
+	result := results[0].CallStack[0].ReturnValue
+	if result == nil || result.Type() != symbolic.FloatType {
+		t.Fatalf("expected float result, got %v", result)
 	}
 }
