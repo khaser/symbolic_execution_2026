@@ -28,7 +28,7 @@ func testFunction(x int) int {
 	seenNonPositive := false
 	for _, state := range results {
 		if !state.Finished || state.Panicked {
-			t.Fatalf("unexpected state: %s", state.String())
+			t.Fatalf("unexpected state: %+v", state)
 		}
 		condition := state.PathCondition.String()
 		switch condition {
@@ -94,7 +94,7 @@ func testUnary(x int) int {
 	foundNeg := false
 	for _, state := range results {
 		if !state.Finished {
-			t.Fatalf("expected finished state: %s", state.String())
+			t.Fatalf("expected finished state: %+v", state)
 		}
 		result := state.CallStack[0].ReturnValue.String()
 		if strings.Contains(result, "~") {
@@ -104,7 +104,7 @@ func testUnary(x int) int {
 			foundNeg = true
 		}
 		if state.PathCondition == nil {
-			t.Fatalf("expected path condition for %s", state.String())
+			t.Fatalf("expected path condition for %+v", state)
 		}
 	}
 	if !foundBitwise || !foundNeg {

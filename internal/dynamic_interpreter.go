@@ -83,6 +83,16 @@ func (interpreter *Interpreter) interpretDynamically(element ssa.Instruction) []
 		interpreter.InstructionIndex++
 		return []Interpreter{*interpreter}
 
+	case *ssa.MakeInterface:
+		interpreter.storeValue(instruction, interpreter.resolveExpression(instruction.X))
+		interpreter.InstructionIndex++
+		return []Interpreter{*interpreter}
+
+	case *ssa.Panic:
+		interpreter.Panicked = true
+		interpreter.Finished = true
+		return []Interpreter{*interpreter}
+
 	case *ssa.Return:
 		values := make([]symbolic.SymbolicExpression, len(instruction.Results))
 		for index, result := range instruction.Results {
