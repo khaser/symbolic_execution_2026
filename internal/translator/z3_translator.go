@@ -390,6 +390,9 @@ func (zt *Z3Translator) VisitRef(expr *symbolic.Ref) interface{} {
 	if expr == nil || expr.IsNull {
 		return zt.ctx.FromInt(0, zt.ctx.IntSort())
 	}
+	if expr.Concrete {
+		return zt.ctx.FromInt(int64(expr.ID), zt.ctx.IntSort())
+	}
 	name := expr.String()
 	if v, exists := zt.vars[name]; exists {
 		return v
