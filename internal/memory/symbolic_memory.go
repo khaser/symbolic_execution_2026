@@ -7,75 +7,89 @@ import (
 )
 
 type Memory interface {
-	Allocate(tpe symbolic.ExpressionType) *symbolic.Ref
+	Allocate(layout *symbolic.ObjectType) *symbolic.Ref
+	NewSymbolicReference(name string, layout *symbolic.ObjectType) *symbolic.Ref
+	ReferenceConstraints() []symbolic.SymbolicExpression
 	AssignField(ref *symbolic.Ref, fieldIdx int, value symbolic.SymbolicExpression)
 	GetFieldValue(ref *symbolic.Ref, fieldIdx int) symbolic.SymbolicExpression
 	AssignToArray(ref *symbolic.Ref, index int, value symbolic.SymbolicExpression)
 	GetFromArray(ref *symbolic.Ref, index int) symbolic.SymbolicExpression
 }
 
-type object struct {
-	kind   symbolic.ExpressionType
-	fields []symbolic.ExpressionType
-	length int // -1 means that no fixed array length was specified.
-	elem   symbolic.ExpressionType
-}
-
 type write struct {
 	ref   symbolic.Ref
 	index int
-	kind  symbolic.ExpressionType
 	value symbolic.SymbolicExpression
 }
 
 type SymbolicMemory struct {
-	objects map[int]object
-	writes  []write
-	nextID  int
+	references []symbolic.Ref
+	writes     []write
+	nextID     int
 }
 
 // static interface check
 var _ Memory = (*SymbolicMemory)(nil)
 
 func NewSymbolicMemory() SymbolicMemory {
-	return SymbolicMemory{objects: make(map[int]object)}
+	return SymbolicMemory{}
 }
 
-func (mem *SymbolicMemory) Allocate(tpe symbolic.ExpressionType) *symbolic.Ref {
-	if mem.objects == nil {
-		mem.objects = make(map[int]object)
-	}
+func (mem *SymbolicMemory) Allocate(layout *symbolic.ObjectType) *symbolic.Ref {
+	layout.Validate()
 	mem.nextID++ // Address zero is reserved for nil.
-	mem.objects[mem.nextID] = object{kind: tpe, length: -1, elem: symbolic.IntType}
-	return &symbolic.Ref{ID: mem.nextID, Concrete: true, TargetType: tpe}
+	ref := symbolic.Ref{ID: mem.nextID, Concrete: true, TargetType: layout.Kind(), Layout: layout}
+	mem.references = append(mem.references, ref)
+	return &ref
+}
+
+func (mem *SymbolicMemory) NewSymbolicReference(name string, layout *symbolic.ObjectType) *symbolic.Ref {
+	layout.Validate()
+	if name == "" {
+		panic("symbolic references need a name")
+	}
+	ref := symbolic.Ref{Name: name, TargetType: layout.Kind(), Layout: layout}
+	for _, previous := range mem.references {
+		if !previous.Concrete && previous.Name == name {
+			if !previous.Layout.SameLayout(layout) {
+				panic("symbolic reference already has a different layout")
+			}
+			return &ref
+		}
+	}
+	mem.references = append(mem.references, ref)
+	return &ref
 }
 
 func (mem *SymbolicMemory) AllocateStruct(fields []symbolic.ExpressionType) *symbolic.Ref {
-	ref := mem.Allocate(symbolic.StructType)
-	obj := mem.objects[ref.ID]
-	obj.fields = append([]symbolic.ExpressionType{}, fields...)
-	mem.objects[ref.ID] = obj
-	return ref
+	return mem.Allocate(symbolic.NewStructType(fields...))
+}
+
+// ReferenceConstraints excludes aliases between incompatible object layouts.
+// Assert these alongside path conditions when solving typed memory expressions.
+// Regenerate after creating additional references or allocations.
+func (mem *SymbolicMemory) ReferenceConstraints() []symbolic.SymbolicExpression {
+	var constraints []symbolic.SymbolicExpression
+	for i, a := range mem.references {
+		for _, b := range mem.references[i+1:] {
+			if !a.Layout.SameLayout(b.Layout) && !(a.Concrete && b.Concrete) {
+				left, right := a, b
+				constraints = append(constraints, symbolic.NewBinaryOperation(&left, &right, symbolic.NE))
+			}
+		}
+	}
+	return constraints
 }
 
 func (mem *SymbolicMemory) AllocateArray(length int, elem symbolic.ExpressionType) *symbolic.Ref {
-	if length < 0 {
-		panic("negative array length")
-	}
-	ref := mem.Allocate(symbolic.ArrayType)
-	obj := mem.objects[ref.ID]
-	obj.length, obj.elem = length, elem
-	mem.objects[ref.ID] = obj
-	return ref
+	return mem.Allocate(symbolic.NewArrayType(length, elem))
 }
 
 func (mem *SymbolicMemory) Clone() *SymbolicMemory {
 	cloned := NewSymbolicMemory()
 	cloned.nextID = mem.nextID
 	cloned.writes = append([]write(nil), mem.writes...)
-	for id, obj := range mem.objects {
-		cloned.objects[id] = obj
-	}
+	cloned.references = append([]symbolic.Ref(nil), mem.references...)
 	return &cloned
 }
 
@@ -102,59 +116,35 @@ func (mem *SymbolicMemory) slotType(ref *symbolic.Ref, index int, kind symbolic.
 	if index < 0 || ref.TargetType != kind {
 		panic("invalid memory access")
 	}
-	if !ref.Concrete {
-		if ref.Name == "" {
-			panic("symbolic references need a name")
+	ref.Layout.Validate()
+	// Registration checks address ownership and rejects forged or changed layouts.
+	// Slot metadata itself is read directly from the reference.
+	for _, known := range mem.references {
+		sameAddress := ref.Concrete == known.Concrete &&
+			((ref.Concrete && ref.ID == known.ID) || (!ref.Concrete && ref.Name == known.Name))
+		if sameAddress {
+			if !ref.Layout.SameLayout(known.Layout) {
+				panic("reference layout does not match its registered address")
+			}
+			return ref.Layout.SlotType(index, kind)
 		}
-		return symbolic.UnknownType
 	}
-	obj, ok := mem.objects[ref.ID]
-	if !ok || obj.kind != kind {
-		panic("unallocated or incompatible reference")
-	}
-	if kind == symbolic.ArrayType {
-		if obj.length >= 0 && index >= obj.length {
-			panic("array index out of bounds")
-		}
-		return obj.elem
-	}
-	if obj.fields != nil {
-		if index >= len(obj.fields) {
-			panic("field index out of bounds")
-		}
-		return obj.fields[index]
-	}
-	return symbolic.UnknownType
+	panic("unregistered reference")
 }
 
 func (mem *SymbolicMemory) assign(ref *symbolic.Ref, index int, kind symbolic.ExpressionType, value symbolic.SymbolicExpression) {
 	tpe := mem.slotType(ref, index, kind)
-	if value == nil || (tpe != symbolic.UnknownType && value.Type() != tpe) {
+	if value == nil || value.Type() != tpe {
 		panic("incompatible memory value")
 	}
-	for _, w := range mem.writes {
-		mayAlias := !ref.Concrete || !w.ref.Concrete || ref.ID == w.ref.ID
-		if mayAlias && w.kind == kind && w.index == index && w.value.Type() != value.Type() {
-			panic("potential aliases must use the same slot type")
-		}
-	}
-	mem.writes = append(mem.writes, write{ref: *ref, index: index, kind: kind, value: value})
+	mem.writes = append(mem.writes, write{ref: *ref, index: index, value: value})
 }
 
 func (mem *SymbolicMemory) read(ref *symbolic.Ref, index int, kind symbolic.ExpressionType) symbolic.SymbolicExpression {
 	tpe := mem.slotType(ref, index, kind)
-	// TODO: remove this ugly kind recognition
-	if tpe == symbolic.UnknownType {
-		tpe = symbolic.IntType
-		for _, w := range mem.writes {
-			if w.kind == kind && w.index == index && !(ref.Concrete && w.ref.Concrete && ref.ID != w.ref.ID) {
-				tpe = w.value.Type()
-			}
-		}
-	}
 	result := zero(tpe)
 	for _, w := range mem.writes {
-		if w.kind != kind || w.index != index || w.value.Type() != tpe {
+		if w.index != index || !w.ref.Layout.SameLayout(ref.Layout) {
 			continue
 		}
 		if ref.Concrete && w.ref.Concrete {

@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/ebukreev/go-z3/z3"
-	"symbolic-execution-course/internal/memory"
 	"symbolic-execution-course/internal/symbolic"
 	"symbolic-execution-course/internal/translator"
 )
@@ -50,12 +49,12 @@ func TestArrays(t *testing.T) {
 	}
 }
 
-func checkSat(t *testing.T, constraints ...symbolic.SymbolicExpression) {
+func checkSat(t *testing.T, mem *SymbolicMemory, constraints ...symbolic.SymbolicExpression) {
 	t.Helper()
 	tr := translator.NewZ3Translator()
 	defer tr.Close()
 	solver := z3.NewSolver(tr.GetContext().(*z3.Context))
-	for _, constraint := range constraints {
+	for _, constraint := range append(mem.ReferenceConstraints(), constraints...) {
 		value, err := tr.TranslateExpression(constraint)
 		if err != nil {
 			t.Fatalf("translate %s: %v", constraint, err)
@@ -72,9 +71,10 @@ func checkSat(t *testing.T, constraints ...symbolic.SymbolicExpression) {
 }
 
 func TestSymbolicStructAliasingSMT(t *testing.T) {
-	mem := memory.NewSymbolicMemory()
-	p := &symbolic.Ref{Name: "foo1", TargetType: symbolic.StructType}
-	q := &symbolic.Ref{Name: "foo2", TargetType: symbolic.StructType}
+	mem := NewSymbolicMemory()
+	layout := symbolic.NewStructType(symbolic.IntType)
+	p := mem.NewSymbolicReference("foo1", layout)
+	q := mem.NewSymbolicReference("foo2", layout)
 
 	// setup
 	mem.AssignField(q, 0, symbolic.NewIntConstant(5))
@@ -83,17 +83,18 @@ func TestSymbolicStructAliasingSMT(t *testing.T) {
 	after := mem.GetFieldValue(q, 0)
 
 	// p = q |> before must be 5, after must be 2
-	checkSat(t, symbolic.NewBinaryOperation(p, q, symbolic.EQ), symbolic.NewBinaryOperation(before, symbolic.NewIntConstant(5), symbolic.EQ))
-	checkSat(t, symbolic.NewBinaryOperation(p, q, symbolic.EQ), symbolic.NewBinaryOperation(after, symbolic.NewIntConstant(2), symbolic.EQ))
+	checkSat(t, &mem, symbolic.NewBinaryOperation(p, q, symbolic.EQ), symbolic.NewBinaryOperation(before, symbolic.NewIntConstant(5), symbolic.EQ))
+	checkSat(t, &mem, symbolic.NewBinaryOperation(p, q, symbolic.EQ), symbolic.NewBinaryOperation(after, symbolic.NewIntConstant(2), symbolic.EQ))
 
 	// p != q |> after must be 5
-	checkSat(t, symbolic.NewBinaryOperation(p, q, symbolic.NE), symbolic.NewBinaryOperation(after, symbolic.NewIntConstant(5), symbolic.EQ))
+	checkSat(t, &mem, symbolic.NewBinaryOperation(p, q, symbolic.NE), symbolic.NewBinaryOperation(after, symbolic.NewIntConstant(5), symbolic.EQ))
 }
 
 func TestSymbolicArrayAliasingSMT(t *testing.T) {
-	mem := memory.NewSymbolicMemory()
-	p := &symbolic.Ref{Name: "a", TargetType: symbolic.ArrayType}
-	q := &symbolic.Ref{Name: "b", TargetType: symbolic.ArrayType}
+	mem := NewSymbolicMemory()
+	layout := symbolic.NewArrayType(2, symbolic.IntType)
+	p := mem.NewSymbolicReference("a", layout)
+	q := mem.NewSymbolicReference("b", layout)
 	x := symbolic.NewSymbolicVariable("x", symbolic.IntType)
 
 	// setup
@@ -103,14 +104,14 @@ func TestSymbolicArrayAliasingSMT(t *testing.T) {
 	read := mem.GetFromArray(q, 0)
 
 	// p = q |> q[0] must be 7
-	checkSat(t, symbolic.NewBinaryOperation(p, q, symbolic.EQ), symbolic.NewBinaryOperation(read, symbolic.NewIntConstant(7), symbolic.EQ))
+	checkSat(t, &mem, symbolic.NewBinaryOperation(p, q, symbolic.EQ), symbolic.NewBinaryOperation(read, symbolic.NewIntConstant(7), symbolic.EQ))
 	// p != q |> q[0] can be anything ("x")
-	checkSat(t, symbolic.NewBinaryOperation(p, q, symbolic.NE), symbolic.NewBinaryOperation(read, symbolic.NewIntConstant(42), symbolic.EQ))
+	checkSat(t, &mem, symbolic.NewBinaryOperation(p, q, symbolic.NE), symbolic.NewBinaryOperation(read, symbolic.NewIntConstant(42), symbolic.EQ))
 }
 
-func TestUntypedSlotCannotChangeType(t *testing.T) {
+func TestTypedSlotCannotChangeType(t *testing.T) {
 	mem := NewSymbolicMemory()
-	p := mem.Allocate(symbolic.StructType)
+	p := mem.Allocate(symbolic.NewStructType(symbolic.IntType))
 	mem.AssignField(p, 0, symbolic.NewIntConstant(1))
 	defer func() {
 		if recover() == nil {

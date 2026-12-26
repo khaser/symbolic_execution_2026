@@ -561,6 +561,7 @@ type Ref struct {
 	Concrete   bool
 	Name       string
 	TargetType ExpressionType
+	Layout     *ObjectType
 	IsNull     bool
 }
 
