@@ -107,3 +107,15 @@ func TestSymbolicArrayAliasingSMT(t *testing.T) {
 	// p != q |> q[0] can be anything ("x")
 	checkSat(t, symbolic.NewBinaryOperation(p, q, symbolic.NE), symbolic.NewBinaryOperation(read, symbolic.NewIntConstant(42), symbolic.EQ))
 }
+
+func TestUntypedSlotCannotChangeType(t *testing.T) {
+	mem := NewSymbolicMemory()
+	p := mem.Allocate(symbolic.StructType)
+	mem.AssignField(p, 0, symbolic.NewIntConstant(1))
+	defer func() {
+		if recover() == nil {
+			t.Fatal("changing the type of an existing slot must panic")
+		}
+	}()
+	mem.AssignField(p, 0, symbolic.NewBoolConstant(true))
+}

@@ -132,6 +132,12 @@ func (mem *SymbolicMemory) assign(ref *symbolic.Ref, index int, kind symbolic.Ex
 	if value == nil || (tpe != symbolic.UnknownType && value.Type() != tpe) {
 		panic("incompatible memory value")
 	}
+	for _, w := range mem.writes {
+		mayAlias := !ref.Concrete || !w.ref.Concrete || ref.ID == w.ref.ID
+		if mayAlias && w.kind == kind && w.index == index && w.value.Type() != value.Type() {
+			panic("potential aliases must use the same slot type")
+		}
+	}
 	mem.writes = append(mem.writes, write{ref: *ref, index: index, kind: kind, value: value})
 }
 
