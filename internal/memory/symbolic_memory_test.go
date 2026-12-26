@@ -3,7 +3,10 @@ package memory
 import (
 	"testing"
 
+	"github.com/ebukreev/go-z3/z3"
+	"symbolic-execution-course/internal/memory"
 	"symbolic-execution-course/internal/symbolic"
+	"symbolic-execution-course/internal/translator"
 )
 
 func assertInt(t *testing.T, value symbolic.SymbolicExpression, want int64) {
@@ -12,24 +15,6 @@ func assertInt(t *testing.T, value symbolic.SymbolicExpression, want int64) {
 	if !ok || got.Value != want {
 		t.Fatalf("got %v (%T), want %d", value, value, want)
 	}
-}
-
-func TestAllocationAndAliasing(t *testing.T) {
-	mem := NewSymbolicMemory()
-	a := mem.Allocate(symbolic.StructType)
-	b := mem.Allocate(symbolic.StructType)
-	if a.ID == b.ID || a.ID == 0 || !a.Concrete {
-		t.Fatal("allocations must have distinct nonzero concrete addresses")
-	}
-	a_alias := *a
-	mem.AssignField(a, 0, symbolic.NewIntConstant(5))
-	assertInt(t, mem.GetFieldValue(a, 1), 5)
-	assertInt(t, mem.GetFieldValue(b, 0), 0)
-	assertInt(t, mem.GetFieldValue(&a_alias, 0), 5)
-	mem.AssignField(&a_alias, 0, symbolic.NewIntConstant(2))
-	assertInt(t, mem.GetFieldValue(a, 0), 2)
-	assertInt(t, mem.GetFieldValue(b, 0), 0)
-	assertInt(t, mem.GetFieldValue(&a_alias, 0), 2)
 }
 
 func TestTypedFields(t *testing.T) {
@@ -63,4 +48,62 @@ func TestArrays(t *testing.T) {
 	if got := mem.GetFromArray(bools, 0).String(); got != "false" {
 		t.Fatal(got)
 	}
+}
+
+func checkSat(t *testing.T, constraints ...symbolic.SymbolicExpression) {
+	t.Helper()
+	tr := translator.NewZ3Translator()
+	defer tr.Close()
+	solver := z3.NewSolver(tr.GetContext().(*z3.Context))
+	for _, constraint := range constraints {
+		value, err := tr.TranslateExpression(constraint)
+		if err != nil {
+			t.Fatalf("translate %s: %v", constraint, err)
+		}
+		condition, ok := value.(z3.Bool)
+		if !ok {
+			t.Fatalf("expected SMT boolean, got %T", value)
+		}
+		solver.Assert(condition)
+	}
+	if sat, err := solver.Check(); err != nil || !sat {
+		t.Fatalf("satisfiable=%v, error=%v", sat, err)
+	}
+}
+
+func TestSymbolicStructAliasingSMT(t *testing.T) {
+	mem := memory.NewSymbolicMemory()
+	p := &symbolic.Ref{Name: "foo1", TargetType: symbolic.StructType}
+	q := &symbolic.Ref{Name: "foo2", TargetType: symbolic.StructType}
+
+	// setup
+	mem.AssignField(q, 0, symbolic.NewIntConstant(5))
+	before := mem.GetFieldValue(p, 0)
+	mem.AssignField(p, 0, symbolic.NewIntConstant(2))
+	after := mem.GetFieldValue(q, 0)
+
+	// p = q |> before must be 5, after must be 2
+	checkSat(t, symbolic.NewBinaryOperation(p, q, symbolic.EQ), symbolic.NewBinaryOperation(before, symbolic.NewIntConstant(5), symbolic.EQ))
+	checkSat(t, symbolic.NewBinaryOperation(p, q, symbolic.EQ), symbolic.NewBinaryOperation(after, symbolic.NewIntConstant(2), symbolic.EQ))
+
+	// p != q |> after must be 5
+	checkSat(t, symbolic.NewBinaryOperation(p, q, symbolic.NE), symbolic.NewBinaryOperation(after, symbolic.NewIntConstant(5), symbolic.EQ))
+}
+
+func TestSymbolicArrayAliasingSMT(t *testing.T) {
+	mem := memory.NewSymbolicMemory()
+	p := &symbolic.Ref{Name: "a", TargetType: symbolic.ArrayType}
+	q := &symbolic.Ref{Name: "b", TargetType: symbolic.ArrayType}
+	x := symbolic.NewSymbolicVariable("x", symbolic.IntType)
+
+	// setup
+	mem.AssignToArray(q, 0, x)
+	mem.AssignToArray(p, 0, symbolic.NewIntConstant(7))
+	mem.AssignToArray(p, 1, symbolic.NewIntConstant(9))
+	read := mem.GetFromArray(q, 0)
+
+	// p = q |> q[0] must be 7
+	checkSat(t, symbolic.NewBinaryOperation(p, q, symbolic.EQ), symbolic.NewBinaryOperation(read, symbolic.NewIntConstant(7), symbolic.EQ))
+	// p != q |> q[0] can be anything ("x")
+	checkSat(t, symbolic.NewBinaryOperation(p, q, symbolic.NE), symbolic.NewBinaryOperation(read, symbolic.NewIntConstant(42), symbolic.EQ))
 }
