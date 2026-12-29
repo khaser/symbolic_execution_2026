@@ -120,27 +120,34 @@ func (interpreter *Interpreter) interpretDynamically(element ssa.Instruction) []
 		panic("non-builtin calls are unsupported")
 
 	case *ssa.Phi:
+		// phi nodes always placed before other instruction in each basic block
+		// when we meet first, interpret all block of phi's together
 		predecessors := instruction.Block().Preds
-		var result symbolic.SymbolicExpression
+		predecessorIndex := -1
 		for index, predecessor := range predecessors {
-			if predecessor == interpreter.PrevBlock && index < len(instruction.Edges) {
-				result = interpreter.resolveExpression(instruction.Edges[index])
+			if predecessor == interpreter.PrevBlock {
+				predecessorIndex = index
 				break
 			}
 		}
-		if result == nil {
-			for index, predecessor := range predecessors {
-				if predecessor.String() == interpreter.PrevBlock.String() && index < len(instruction.Edges) {
-					result = interpreter.resolveExpression(instruction.Edges[index])
-					break
-				}
+
+		instructions := instruction.Block().Instrs
+		var results []symbolic.SymbolicExpression
+		for index := interpreter.InstructionIndex; index < len(instructions); index++ {
+			phi, ok := instructions[index].(*ssa.Phi)
+			if ok {
+				results = append(results, interpreter.resolveExpression(phi.Edges[predecessorIndex]))
+			} else {
+				break
 			}
 		}
-		if result == nil {
-			result = symbolic.NewSymbolicVariable(instruction.Name(), expressionTypeOf(instruction.Type()))
+
+		for index, result := range results {
+			phi := instructions[interpreter.InstructionIndex+index].(*ssa.Phi)
+			interpreter.storeValue(phi, result)
 		}
-		interpreter.storeValue(instruction, result)
-		interpreter.InstructionIndex++
+
+		interpreter.InstructionIndex += len(results)
 		return []Interpreter{*interpreter}
 
 	case *ssa.If:
