@@ -52,6 +52,13 @@ func (layout *ObjectType) Kind() ExpressionType {
 	return layout.kind
 }
 
+func (layout *ObjectType) SlotCount() int {
+	if layout.Kind() == ArrayType {
+		return layout.length
+	}
+	return len(layout.fields)
+}
+
 func (layout *ObjectType) SlotType(index int, kind ExpressionType) ExpressionType {
 	layout.Validate()
 	if index < 0 || kind != layout.kind {

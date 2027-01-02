@@ -2,6 +2,7 @@ package memory
 
 import (
 	"fmt"
+	"sync/atomic"
 
 	"symbolic-execution-course/internal/symbolic"
 )
@@ -23,9 +24,19 @@ type write struct {
 }
 
 type SymbolicMemory struct {
-	references []symbolic.Ref
-	writes     []write
-	nextID     int
+	initialMemoryID uint64
+	references      []symbolic.Ref
+	writes          []write
+	nextID          int
+}
+
+var nextInitialMemoryID atomic.Uint64
+
+func (mem *SymbolicMemory) initialMemory() uint64 {
+	if mem.initialMemoryID == 0 {
+		mem.initialMemoryID = nextInitialMemoryID.Add(1)
+	}
+	return mem.initialMemoryID
 }
 
 // static interface check
@@ -40,6 +51,11 @@ func (mem *SymbolicMemory) Allocate(layout *symbolic.ObjectType) *symbolic.Ref {
 	mem.nextID++ // Address zero is reserved for nil.
 	ref := symbolic.Ref{ID: mem.nextID, Concrete: true, TargetType: layout.Kind(), Layout: layout}
 	mem.references = append(mem.references, ref)
+	for index := 0; index < layout.SlotCount(); index++ {
+		mem.writes = append(mem.writes, write{
+			ref: ref, index: index, value: zero(layout.SlotType(index, layout.Kind())),
+		})
+	}
 	return &ref
 }
 
@@ -87,6 +103,7 @@ func (mem *SymbolicMemory) AllocateArray(length int, elem symbolic.ExpressionTyp
 
 func (mem *SymbolicMemory) Clone() *SymbolicMemory {
 	cloned := NewSymbolicMemory()
+	cloned.initialMemoryID = mem.initialMemory()
 	cloned.nextID = mem.nextID
 	cloned.writes = append([]write(nil), mem.writes...)
 	cloned.references = append([]symbolic.Ref(nil), mem.references...)
@@ -142,7 +159,9 @@ func (mem *SymbolicMemory) assign(ref *symbolic.Ref, index int, kind symbolic.Ex
 
 func (mem *SymbolicMemory) read(ref *symbolic.Ref, index int, kind symbolic.ExpressionType) symbolic.SymbolicExpression {
 	tpe := mem.slotType(ref, index, kind)
-	result := zero(tpe)
+	var result symbolic.SymbolicExpression = &symbolic.InitialMemoryRead{
+		MemoryID: mem.initialMemory(), Address: *ref, Index: index, ExprType: tpe,
+	}
 	for _, w := range mem.writes {
 		if w.index != index || !w.ref.Layout.SameLayout(ref.Layout) {
 			continue
