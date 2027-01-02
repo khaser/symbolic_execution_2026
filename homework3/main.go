@@ -9,12 +9,13 @@ func main() {
 	source := `
 package main
 
-func testFunction(x int) int {
-	if x > 0 {
-		return x * 2
-	} else {
-		return x * -1
+func testFunction() int {
+	a := 1
+	b := 2
+	for i := 0; i < 1; i++ {
+		a, b = b, a
 	}
+	return a*10 + b
 }
 `
 

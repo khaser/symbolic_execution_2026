@@ -11,9 +11,42 @@ import (
 
 // Z3Translator транслирует символьные выражения в Z3 формулы
 type Z3Translator struct {
-	ctx    *z3.Context
-	config *z3.Config
-	vars   map[string]z3.Value // Кэш переменных
+	ctx                    *z3.Context
+	config                 *z3.Config
+	vars                   map[string]z3.Value // Кэш переменных
+	initialMemoryFunctions map[initialMemoryKey]z3.FuncDecl
+}
+
+type initialMemoryKey struct {
+	memoryID uint64
+	exprType symbolic.ExpressionType
+}
+
+func (zt *Z3Translator) VisitInitialMemoryRead(expr *symbolic.InitialMemoryRead) interface{} {
+	key := initialMemoryKey{expr.MemoryID, expr.ExprType}
+	function, ok := zt.initialMemoryFunctions[key]
+	if !ok {
+		var resultSort z3.Sort
+		switch expr.ExprType {
+		case symbolic.IntType, symbolic.RefType:
+			resultSort = zt.ctx.IntSort()
+		case symbolic.BoolType:
+			resultSort = zt.ctx.BoolSort()
+		case symbolic.FloatType:
+			resultSort = zt.ctx.RealSort()
+		default:
+			return nil
+		}
+		if zt.initialMemoryFunctions == nil {
+			zt.initialMemoryFunctions = make(map[initialMemoryKey]z3.FuncDecl)
+		}
+		function = zt.ctx.FreshFuncDecl(fmt.Sprintf("initial_%d_%s", expr.MemoryID, expr.ExprType),
+			[]z3.Sort{zt.ctx.IntSort(), zt.ctx.IntSort()}, resultSort)
+		zt.initialMemoryFunctions[key] = function
+	}
+	address := zt.VisitRef(&expr.Address).(z3.Value)
+	index := zt.ctx.FromInt(int64(expr.Index), zt.ctx.IntSort())
+	return function.Apply(address, index)
 }
 
 // NewZ3Translator создаёт новый экземпляр Z3 транслятора
@@ -389,6 +422,9 @@ func (zt *Z3Translator) VisitArrayUpdate(expr *symbolic.ArrayUpdate) interface{}
 func (zt *Z3Translator) VisitRef(expr *symbolic.Ref) interface{} {
 	if expr == nil || expr.IsNull {
 		return zt.ctx.FromInt(0, zt.ctx.IntSort())
+	}
+	if expr.Concrete {
+		return zt.ctx.FromInt(int64(expr.ID), zt.ctx.IntSort())
 	}
 	name := expr.String()
 	if v, exists := zt.vars[name]; exists {

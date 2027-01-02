@@ -19,6 +19,29 @@ type SymbolicExpression interface {
 	Accept(visitor Visitor) interface{}
 }
 
+// InitialMemoryRead describes a slot before any allocation or explicit writes.
+type InitialMemoryRead struct {
+	MemoryID uint64
+	Address  Ref
+	Index    int
+	ExprType ExpressionType
+}
+
+func (r *InitialMemoryRead) Type() ExpressionType { return r.ExprType }
+
+func (r *InitialMemoryRead) String() string {
+	return fmt.Sprintf("initial_%d_%s(%s, %d)", r.MemoryID, r.ExprType, r.Address.String(), r.Index)
+}
+
+func (r *InitialMemoryRead) Accept(visitor Visitor) interface{} {
+	if v, ok := visitor.(interface {
+		VisitInitialMemoryRead(*InitialMemoryRead) interface{}
+	}); ok {
+		return v.VisitInitialMemoryRead(r)
+	}
+	return nil
+}
+
 // SymbolicVariable представляет символьную переменную
 type SymbolicVariable struct {
 	Name     string
@@ -557,14 +580,11 @@ func (op LogicalOperator) String() string {
 }
 
 type Ref struct {
-	ID         int
+	ID int
+	Concrete   bool
 	Name       string
 	TargetType ExpressionType
-	Root       *Ref
-	Path       []int
-	Offset     int
-	Length     int
-	Capacity   int
+	Layout     *ObjectType
 	IsNull     bool
 }
 
@@ -579,14 +599,6 @@ func (ref *Ref) String() string {
 	name := ref.Name
 	if name == "" {
 		name = fmt.Sprintf("ref_%d", ref.ID)
-	}
-	if len(ref.Path) > 0 {
-		var b strings.Builder
-		b.WriteString(name)
-		for _, p := range ref.Path {
-			fmt.Fprintf(&b, "[%d]", p)
-		}
-		return b.String()
 	}
 	return name
 }
